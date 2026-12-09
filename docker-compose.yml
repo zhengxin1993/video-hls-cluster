@@ -1,0 +1,72 @@
+# 按需启动：docker compose --profile storage --profile nacos up -d
+# 只用 RustFS + 静态发现则：docker compose --profile storage up -d
+# 需要 MySQL 元数据共享则追加：--profile mysql
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: video-rustfs
+    profiles: [storage]
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # Console
+    environment:
+      RUSTFS_ACCESS_KEY: rustfs
+      RUSTFS_SECRET_KEY: rustfs12345
+      RUSTFS_VOLUMES: /data
+      RUSTFS_CONSOLE_ENABLE: "true"
+    volumes:
+      - rustfs-data:/data
+
+  mysql:
+    image: mysql:8.4
+    container_name: video-mysql
+    profiles: [mysql]
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-video_hls}
+      MYSQL_USER: ${VIDEO_DB_USER:-video}
+      MYSQL_PASSWORD: ${VIDEO_DB_PASSWORD:-video}
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+  zookeeper:
+    image: zookeeper:3.9
+    container_name: video-zk
+    profiles: [zk]
+    ports:
+      - "2181:2181"
+    environment:
+      ZOO_MY_ID: 1
+      ZOO_SERVERS: server.1=zookeeper:2888:3888;2181
+
+  consul:
+    image: hashicorp/consul:1.20
+    container_name: video-consul
+    profiles: [consul]
+    command: agent -dev -client=0.0.0.0 -ui
+    ports:
+      - "8500:8500"
+      - "8600:8600/udp"
+
+  nacos:
+    image: nacos/nacos-server:v2.4.0
+    container_name: video-nacos
+    profiles: [nacos]
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+
+volumes:
+  rustfs-data:
+  mysql-data:

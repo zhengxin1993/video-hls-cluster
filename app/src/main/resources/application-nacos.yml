@@ -1,0 +1,11 @@
+# 启用：--spring.profiles.active=nacos 或 SPRING_PROFILES_ACTIVE=nacos
+app:
+  cluster:
+    discovery:
+      provider: nacos
+      service-name: video-hls-cluster
+      nacos:
+        server-addr: ${NACOS_SERVER_ADDR:http://127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:public}
+        group-name: ${NACOS_GROUP:DEFAULT_GROUP}
+        heartbeat-interval-ms: 5000

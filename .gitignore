@@ -1,0 +1,24 @@
+# Maven 构建产物
+target/
+**/target/
+
+# 运行时数据、临时文件与日志
+data/*.db*
+work/
+*.log
+hs_err_pid*
+replay_pid*
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+
+# 操作系统
+.DS_Store
+Thumbs.db

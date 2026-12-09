@@ -1,0 +1,15 @@
+# 切换方式：java -jar video-hls-cluster.jar --spring.profiles.active=mysql
+# 也可与注册中心 profile 叠加：--spring.profiles.active=mysql,nacos
+# 库表由 SchemaInitializer 按 MySQL 方言自动幂等创建，无需手工执行 DDL
+spring:
+  datasource:
+    url: '${VIDEO_DB_URL:jdbc:mysql://127.0.0.1:3306/video_hls?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}'
+    driver-class-name: ${VIDEO_DB_DRIVER:com.mysql.cj.jdbc.Driver}
+    username: ${VIDEO_DB_USER:video}
+    password: ${VIDEO_DB_PASSWORD:video}
+    hikari:
+      pool-name: video-hls-mysql-pool
+      maximum-pool-size: ${VIDEO_DB_POOL_SIZE:16}
+      minimum-idle: 2
+      connection-init-sql: "${VIDEO_DB_INIT_SQL:SET time_zone = '+08:00'}"
+      connection-timeout: 10000

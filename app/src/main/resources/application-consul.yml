@@ -1,0 +1,9 @@
+# 默认已启用 consul；此 profile 用于显式声明（--spring.profiles.active=consul）
+app:
+  cluster:
+    discovery:
+      provider: consul
+      service-name: video-hls-cluster
+      consul:
+        host: ${CONSUL_HOST:127.0.0.1}
+        port: ${CONSUL_PORT:8500}

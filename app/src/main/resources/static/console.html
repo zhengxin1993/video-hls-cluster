@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>分布式视频 HLS 切片 · 控制台</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--line:#e3e6eb;--text:#1f2329;--muted:#6b7280;--brand:#2563eb;--ok:#16a34a;--err:#dc2626}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+  header{background:#fff;border-bottom:1px solid var(--line);padding:14px 24px;display:flex;align-items:center;gap:12px}
+  header h1{font-size:18px;margin:0}
+  header small{color:var(--muted)}
+  nav{display:flex;gap:4px;padding:10px 24px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  nav button{border:0;background:transparent;padding:8px 14px;border-radius:6px;cursor:pointer;color:var(--muted)}
+  nav button.active{background:#e8efff;color:var(--brand);font-weight:600}
+  main{max-width:1100px;margin:20px auto;padding:0 20px 60px}
+  .panel{display:none}.panel.active{display:block}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+  .card h2{font-size:15px;margin:0 0 14px}
+  label{display:block;margin:10px 0 4px;color:var(--muted);font-size:13px}
+  input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--text);font:inherit}
+  textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+  button.action{background:var(--brand);color:#fff;border:0;border-radius:6px;padding:9px 16px;cursor:pointer;margin-top:12px}
+  button.action.secondary{background:#eef1f5;color:var(--text)}
+  button.action:disabled{opacity:.5;cursor:not-allowed}
+  button.mini{padding:4px 9px;border:1px solid var(--line);background:#fff;border-radius:5px;cursor:pointer}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+  th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left}
+  th{color:var(--muted);font-weight:500}
+  .hint{color:var(--muted);font-size:12px;margin:6px 0}
+  .msg{margin-top:10px;padding:8px 10px;border-radius:6px;background:#f3f4f6;font-size:13px;white-space:pre-wrap;word-break:break-all}
+  .msg:empty{display:none}
+  .msg.ok{background:#ecfdf5;color:var(--ok)}.msg.err{background:#fef2f2;color:var(--err)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .tag{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:4px;padding:2px 7px;font-size:12px;margin-left:6px}
+  code{font-size:12px;word-break:break-all}
+</style>
+</head>
+<body>
+<header>
+  <h1>分布式视频 HLS 切片控制台</h1>
+  <small>Pekko Cluster Sharding · ByteDeco FFmpeg · S3 / RustFS</small>
+</header>
+<nav id="tabs">
+  <button data-tab="upload" class="active">上传并切片</button>
+  <button data-tab="config">配置</button>
+  <button data-tab="cluster">集群</button>
+  <button data-tab="workload">处理状态</button>
+  <button data-tab="jobs">任务</button>
+</nav>
+<main>
+
+<section class="panel active" id="upload">
+  <div class="card">
+    <h2>上传并切片（一步完成）</h2>
+    <p class="hint">选择文件后一次性完成：断点续传上传到 RustFS → 自动切片生成 HLS。不需要先上传再复制 assetId。</p>
+    <label>选择视频文件</label>
+    <input type="file" id="upFile">
+    <div class="row">
+      <div><label>分片大小（MB）</label><input id="upChunk" type="number" value="8"></div>
+      <div><label>文件 SHA-256（可选，用于秒传/续传）</label><input id="upHash" placeholder="留空则自动计算"></div>
+      <div><label>自定义 assetId / jobId（可选）</label><input id="upAssetId" placeholder="留空则自动生成 UUID"></div>
+    </div>
+    <p class="hint">相同文件哈希 + 大小会恢复未完成会话；小于 5MB 的分片由服务端暂存后合并，不会报 EntityTooSmall。自定义 ID 只支持字母、数字、下划线、点和横线，长度 1~128，且会被同时用作 assetId 和 jobId。</p>
+
+    <h2 style="margin-top:18px">输出清晰度列表 <button class="mini" id="addRendition">+ 添加档位</button></h2>
+    <table id="renditions">
+      <thead><tr><th>ID</th><th>宽</th><th>高</th><th>编码</th><th>帧率</th><th>码率kbps</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="hint">编码支持 h264 / h265 / av1；留空分辨率列表则按源视频生成一个 H.264 档位。横屏档位会被竖屏源视频跳过。</p>
+
+    <h2 style="margin-top:18px">m3u8 参数 <span class="tag">留空使用配置界面的默认模板</span></h2>
+    <div class="row">
+      <div><label>分片时长（秒）</label><input id="imSegment" type="number" step="0.5" value="6"></div>
+      <div><label>播放列表长度（0=全部）</label><input id="imListSize" type="number" value="0"></div>
+      <div><label>路径模式</label><select id="imPathMode"><option value="RELATIVE">relative 相对路径</option><option value="ABSOLUTE">absolute 绝对路径</option></select></div>
+      <div><label>绝对路径 baseUrl</label><input id="imBaseUrl" placeholder="https://cdn.example.com/video-hls（留空则用预签名地址）"></div>
+      <div><label>分片格式</label><select id="imFormat"><option value="ts">ts</option><option value="m4s">fMP4</option></select></div>
+      <div><label>生成 master.m3u8</label><select id="imMaster"><option value="true">是</option><option value="false">否</option></select></div>
+      <div><label>启用 AES-128</label><select id="imAes"><option value="false">否</option><option value="true">是</option></select></div>
+      <div><label>密钥 URI</label><input id="imKeyUri" placeholder="可选"></div>
+    </div>
+
+    <h2 style="margin-top:18px">异步回调（仅异步模式使用）</h2>
+    <div class="row">
+      <div><label>callbackUrl</label><input id="imCallback" placeholder="https://example.com/hooks/video"></div>
+      <div><label>callbackSecret</label><input id="imSecret" placeholder="留空用配置默认值"></div>
+    </div>
+
+    <div class="row" style="margin-top:18px">
+      <button class="action" id="upStart">上传并同步切片</button>
+      <button class="action" id="upAsync">上传并异步切片</button>
+      <button class="action secondary" id="upReset">清空</button>
+    </div>
+    <div class="msg" id="upMsg">就绪</div>
+    <div id="upProgress"></div>
+    <div id="upOutputs"></div>
+  </div>
+</section>
+
+<section class="panel" id="config">
+  <div class="grid2">
+    <div class="card">
+      <h2>对象存储（RustFS / S3）</h2>
+      <div id="cfg-storage"></div>
+      <div class="msg" id="save-msg-storage"></div>
+      <button class="action" data-save="storage">保存存储配置</button>
+      <button class="action secondary" id="testStorage">测试连接</button>
+    </div>
+    <div class="card">
+      <h2>断点续传策略</h2>
+      <div id="cfg-upload"></div>
+      <div class="msg" id="save-msg-upload"></div>
+      <button class="action" data-save="upload">保存上传配置</button>
+    </div>
+    <div class="card">
+      <h2>m3u8 默认模板</h2>
+      <div id="cfg-hls"></div>
+      <div class="msg" id="save-msg-hls"></div>
+      <button class="action" data-save="hls">保存 m3u8 模板</button>
+    </div>
+    <div class="card">
+      <h2>转码执行</h2>
+      <div id="cfg-transcode"></div>
+      <div class="msg" id="save-msg-transcode"></div>
+      <button class="action" data-save="transcode">保存转码配置</button>
+      <div id="threadAllocationBox" class="msg">CPU 预算加载中…</div>
+      <p class="hint">auto 模式：外层并发 = workerParallelism × maxConcurrentRenditions，每路 ffmpeg 线程数按可用 CPU 扣除预留核后平分；fixed 模式直接采用固定线程数。保存后下一次启动切片即生效。</p>
+    </div>
+    <div class="card">
+      <h2>异步回调</h2>
+      <div id="cfg-callback"></div>
+      <div class="msg" id="save-msg-callback"></div>
+      <button class="action" data-save="callback">保存回调配置</button>
+    </div>
+    <div class="card">
+      <h2>Pekko 分片策略 <span class="tag">默认加权平均</span></h2>
+      <div id="cfg-sharding"></div>
+      <div class="msg" id="save-msg-sharding"></div>
+      <button class="action" data-save="sharding">保存分片策略</button>
+      <p class="hint">加权平均按节点实时处理的视频数调整分片分配；保存后下一次分片分配与再平衡即生效，无需重启。</p>
+    </div>
+    <div class="card">
+      <h2>集群参数 <span class="tag">worker 线程数即时生效</span></h2>
+      <div id="cfg-cluster"></div>
+      <div class="msg" id="save-msg-cluster"></div>
+      <button class="action" data-save="cluster">保存集群参数</button>
+      <p class="hint">workerParallelism 对应 app.cluster.worker-parallelism：控制单节点同时执行 ffmpeg/S3 阻塞任务的线程数，保存后立即调整线程池，无需重启。yml 值仅首次初始化使用。</p>
+      <div id="clusterInfoBox" class="msg">加载中…</div>
+      <p class="hint">注册中心 provider / remoting 端口 / 分片数在 application.yml 或 profile 中配置，仍为只读且需重启生效。</p>
+    </div>
+  </div>
+</section>
+
+<section class="panel" id="cluster">
+  <div class="card">
+    <h2>Pekko 集群状态 <button class="action secondary" id="refreshCluster" style="margin:0 0 0 8px;padding:5px 10px">刷新</button></h2>
+    <div id="clusterBox" class="msg">加载中…</div>
+  </div>
+  <div class="card">
+    <h2>注册中心发现的实例</h2>
+    <div id="peersBox" class="msg">加载中…</div>
+  </div>
+  <div class="card">
+    <h2>视频分布预览</h2>
+    <div class="row"><div><label>videoId</label><input id="placeVideo" value="demo-video-001"></div></div>
+    <button class="action" id="placeBtn">计算归属节点</button>
+    <div id="placeBox" class="msg">一致性哈希把同一 videoId 稳定映射到同一节点；1000 个样例 key 的分布应大致均匀。</div>
+  </div>
+</section>
+
+<section class="panel" id="workload">
+  <div class="card">
+    <h2>实时处理概览 <button class="action secondary" id="refreshWorkload" style="margin:0 0 0 8px;padding:5px 10px">刷新</button>
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0 0 0 12px"><input type="checkbox" id="workloadAuto" checked style="width:auto"> 每 5 秒自动刷新</label>
+    </h2>
+    <div class="row" id="workloadSummary">
+      <div><label>当前处理任务数</label><div class="msg" id="wlJobs">—</div></div>
+      <div><label>正在处理的视频数</label><div class="msg" id="wlVideos">—</div></div>
+      <div><label>繁忙 / 空闲节点</label><div class="msg" id="wlNodes">—</div></div>
+      <div><label>分片策略 / 单节点容量</label><div class="msg" id="wlStrategy">—</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>各节点处理状态</h2>
+    <table id="workloadTable">
+      <thead><tr><th>节点</th><th>处理任务数</th><th>处理视频数</th><th>容量</th><th>负载</th><th>状态</th><th>归属</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="hint">状态 BUSY 表示该节点有视频正在处理，IDLE 表示空闲，OFFLINE 表示已不在集群成员列表。任务结束会立即释放租约。</p>
+  </div>
+</section>
+
+<section class="panel" id="jobs">
+  <div class="card">
+    <h2>任务列表 <button class="action secondary" id="refreshJobs" style="margin:0 0 0 8px;padding:5px 10px">刷新</button></h2>
+    <table id="jobsTable"><thead><tr><th>jobId</th><th>状态</th><th>档位</th><th>产物</th><th>原视频</th><th>创建时间</th></tr></thead><tbody></tbody></table>
+  </div>
+</section>
+
+</main>
+<script>
+const $ = id => document.getElementById(id);
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const text = await res.text();
+  let body; try { body = JSON.parse(text); } catch(e) { body = text; }
+  if (!res.ok) throw new Error(body && body.error ? (body.error + ': ' + (body.detail||'')) : (body.message || text || res.status));
+  return body;
+}
+function show(id, text, cls) { const el=$(id); el.textContent=typeof text==='string'?text:JSON.stringify(text,null,2); el.className='msg '+(cls||''); }
+function fields(schema, values, prefix='') {
+  let html='';
+  for (const [key,val] of Object.entries(values)) {
+    const id='f-'+prefix+key;
+    if (val && typeof val==='object' && !Array.isArray(val)) continue;
+    const label={workerParallelism:'单节点 worker 线程数（app.cluster.worker-parallelism）',
+      ffmpegThreadMode:'ffmpeg 线程模式（auto/fixed）',
+      ffmpegThreadsPerProcess:'固定模式每进程线程数（auto 时忽略）',
+      ffmpegCpuRatio:'ffmpeg 可用 CPU 比例（%）',
+      cpuReserveCores:'CPU 预留核数'}[key] || key.replace(/([A-Z])/g,' $1');
+    if (key==='ffmpegThreadMode') {
+      const opts=[['auto','自动（按 CPU 分配）'],['fixed','固定线程数']];
+      const current=String(val).toLowerCase();
+      html+=`<label>${label}</label><select id="${id}">`+opts.map(([v,t])=>`<option value="${v}"${v===current?' selected':''}>${t}</option>`).join('')+`</select>`;
+    }
+    else if (key==='strategy') {
+      const opts=[['weighted_average','加权平均（默认）'],['least_shards','最少分片'],['round_robin','轮询']];
+      html+=`<label>${label}</label><select id="${id}">`+opts.map(([v,t])=>`<option value="${v}"${v===val?' selected':''}>${t}</option>`).join('')+`</select>`;
+    }
+    else if (typeof val==='boolean') html+=`<label>${label}</label><select id="${id}"><option value="true"${val?' selected':''}>是</option><option value="false"${!val?' selected':''}>否</option></select>`;
+    else if (typeof val==='number') html+=`<label>${label}</label><input id="${id}" type="number" step="any" value="${val}">`;
+    else if (Array.isArray(val)) html+=`<label>${label}（逗号分隔）</label><input id="${id}" value="${val.join(',')}">`;
+    else html+=`<label>${label}</label><input id="${id}" value="${val==null?'':val}">`;
+  }
+  return html;
+}
+function collect(section, values) {
+  const out={};
+  for (const key of Object.keys(values)) {
+    const el=$('f-'+section+'-'+key); if(!el) continue;
+    const v=el.value;
+    if (typeof values[key]==='boolean') out[key]=(v==='true');
+    else if (typeof values[key]==='number') out[key]=Number(v);
+    else if (Array.isArray(values[key])) out[key]=v.split(',').map(x=>x.trim()).filter(Boolean);
+    else out[key]=v;
+  }
+  return out;
+}
+const sections=['storage','upload','hls','transcode','sharding','cluster','callback'];
+const schemaKeys={storage:['endpoint','region','bucket','accessKey','secretKey','pathStyleAccess','publicBaseUrl','presignExpirySeconds','autoCreateBucket'],
+ upload:['chunkSizeMb','maxFileSizeMb','maxChunksPerUpload','allowedExtensions','sessionTtlHours','requireFileHash'],
+ hls:['name','segmentSeconds','playlistSize','pathMode','baseUrl','segmentFormat','masterPlaylist','aes128','keyUri','encoderPresetH264','encoderPresetH265','encoderPresetAv1','crf'],
+ transcode:['maxConcurrentJobsPerNode','maxConcurrentRenditions','ffmpegThreadMode','ffmpegThreadsPerProcess','ffmpegCpuRatio','cpuReserveCores','tempDirectory','retryLimit','retryBackoffMs','maxRenditionsPerJob','deleteSourceAfterSuccess','syncTimeoutSeconds'],
+ sharding:['strategy','rebalanceThreshold','maxSimultaneousRebalance','loadWeight'],
+ cluster:['workerParallelism'],
+ callback:['timeoutSeconds','maxAttempts','initialBackoffMs','backoffMultiplier','signHeader','defaultSecret','requireHttps']};
+let configCache={};
+async function loadThreadAllocation(){
+  try{
+    const a=await api('/api/config/thread-allocation');
+    show('threadAllocationBox',
+      `CPU ${a.availableCpu} 核（预留 ${a.reservedCpu}，可用 ${a.usableCpu}）· 外层并发 ${a.workerParallelism}×${a.renditionParallelism}=${a.outerConcurrency}`+
+      ` · ${a.fixed?'固定':'自动'} ${a.threadsPerProcess} 线程/进程 · ffmpeg 总线程 ${a.totalFfmpegThreads}`+
+      (a.oversubscribed?' · 当前配置超过可用 CPU，建议降低并发或线程数':''),
+      a.oversubscribed?'err':'ok');
+  }catch(e){ show('threadAllocationBox',e.message,'err'); }
+}
+async function loadConfig(){
+  try{
+    configCache=await api('/api/config');
+    for(const s of sections){
+      const values={}; for(const k of schemaKeys[s]) values[k]=configCache[s==='hls'?'hlsProfile':s][k];
+      $('cfg-'+s).innerHTML=fields(s, values, s+'-');
+    }
+    const d=await api('/api/cluster/discovery'); show('clusterInfoBox', d);
+    await loadThreadAllocation();
+  }catch(e){ show('save-msg-storage',e.message,'err'); }
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active'); $(b.dataset.tab).classList.add('active');
+  if(b.dataset.tab==='config') loadConfig();
+  if(b.dataset.tab==='cluster') refreshCluster();
+  if(b.dataset.tab==='workload') refreshWorkload();
+  if(b.dataset.tab==='jobs') refreshJobs();
+});
+
+/* ---------- 上传 ---------- */
+let uploadState=null;
+async function uploadFile(){
+  const file=$('upFile').files[0]; if(!file){show('upMsg','请先选择文件','err');return null;}
+  show('upMsg','计算 SHA-256（大文件需要一点时间）…');
+  let hash=$('upHash').value.trim();
+  if(!hash && crypto.subtle){ const buf=await file.arrayBuffer(); const digest=await crypto.subtle.digest('SHA-256',buf);
+    hash=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join(''); $('upHash').value=hash; }
+  const init=await api('/api/uploads/init',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({fileName:file.name,fileSize:file.size,contentType:file.type||'application/octet-stream',fileHash:hash,chunkSizeMb:Number($('upChunk').value),assetId:$('upAssetId').value.trim()||null})});
+  uploadState=init;
+  show('upMsg',`上传中：会话 ${init.uploadId} · 共 ${init.totalChunks} 片，已存在 ${init.uploadedChunks.length} 片`,'ok');
+  const done=new Set(init.uploadedChunks);
+  for(let i=0;i<init.totalChunks;i++){
+    if(done.has(i)) continue;
+    const start=i*init.chunkSize, end=Math.min(file.size,start+init.chunkSize);
+    const fd=new FormData(); fd.append('chunk',file.slice(start,end),'chunk'+i);
+    await api(`/api/uploads/${init.uploadId}/chunks/${i}`,{method:'POST',body:fd});
+    $('upProgress').textContent=`已上传 ${i+1}/${init.totalChunks} 片`;
+  }
+  const result=await api(`/api/uploads/${init.uploadId}/complete`,{method:'POST'});
+  $('upProgress').textContent=`上传完成，assetId=${result.assetId}`;
+  return result.assetId;
+}
+$('upStart').onclick=()=>runCombined(false);
+$('upAsync').onclick=()=>runCombined(true);
+$('upReset').onclick=()=>{$('upFile').value='';$('upHash').value='';$('upAssetId').value='';$('upProgress').textContent='';$('upOutputs').innerHTML='';show('upMsg','已清空');};
+
+/* ---------- 档位与切片参数（合并进上传流程） ---------- */
+function addRendition(id,w,h,codec){
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><input value="${id||''}"></td><td><input type="number" value="${w||''}"></td><td><input type="number" value="${h||''}"></td>
+    <td><select><option>h264</option><option>h265</option><option>av1</option></select></td>
+    <td><input type="number" placeholder="可选"></td><td><input type="number" placeholder="可选"></td>
+    <td><button class="mini" onclick="this.closest('tr').remove()">删除</button></td>`;
+  if(codec) tr.children[3].firstChild.value=codec;
+  $('renditions').querySelector('tbody').appendChild(tr);
+}
+addRendition('r1080',1920,1080,'h264'); addRendition('r720',1280,720,'h265');
+$('addRendition').onclick=()=>addRendition('','','','h264');
+function importRequest(assetId){
+  const renditions=[...$('renditions').querySelectorAll('tr')].map(tr=>{
+    const c=tr.children;
+    return {id:c[0].firstChild.value,width:Number(c[1].firstChild.value||0),height:Number(c[2].firstChild.value||0),
+      codec:c[3].firstChild.value,fps:c[4].firstChild.value?Number(c[4].firstChild.value):null,
+      bitrateKbps:c[5].firstChild.value?Number(c[5].firstChild.value):null};
+  }).filter(r=>r.width>0&&r.height>0);
+  const hls={segmentSeconds:Number($('imSegment').value),playlistSize:Number($('imListSize').value),
+    pathMode:$('imPathMode').value,baseUrl:$('imBaseUrl').value||null,segmentFormat:$('imFormat').value,
+    masterPlaylist:$('imMaster').value==='true',aes128:$('imAes').value==='true',keyUri:$('imKeyUri').value||null};
+  return {assetId,jobId:assetId,renditions,hls,callbackUrl:$('imCallback').value.trim(),callbackSecret:$('imSecret').value.trim()||null};
+}
+function renderOutputs(result){
+  if(!result||!result.outputs||!result.outputs.length){$('upOutputs').innerHTML='';return;}
+  let h='<table><thead><tr><th>档位</th><th>分辨率</th><th>编码</th><th>分片数</th><th>m3u8 地址</th></tr></thead><tbody>';
+  for(const o of result.outputs) h+=`<tr><td>${o.renditionId}</td><td>${o.resolution.width}x${o.resolution.height}</td><td>${o.codec}</td><td>${o.segmentCount}</td><td><a href="${o.m3u8Url}" target="_blank">${o.m3u8Url}</a>${o.masterM3u8Url?`<br><small>master: <a href="${o.masterM3u8Url}" target="_blank">打开</a></small>`:''}</td></tr>`;
+  $('upOutputs').innerHTML=h+'</tbody></table>';
+}
+async function runCombined(asyncMode){
+  try{
+    const assetId=await uploadFile(); if(!assetId) return;
+    const body=JSON.stringify(importRequest(assetId));
+    if(asyncMode){
+      show('upMsg','上传完成，正在提交异步切片任务…','ok');
+      const r=await api('/api/videos/import/async',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      show('upMsg',`已提交异步任务 jobId=${r.jobId}`,'ok'); $('upOutputs').innerHTML='';
+    } else {
+      show('upMsg','上传完成，正在同步切片，请等待…','ok');
+      const r=await api('/api/videos/import',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      show('upMsg',r.success?'上传并切片完成':'切片失败',r.success?'ok':'err'); renderOutputs(r);
+    }
+  }catch(e){show('upMsg',e.message,'err');}
+}
+
+/* ---------- 配置 ---------- */
+document.querySelectorAll('[data-save]').forEach(btn=>btn.onclick=async()=>{
+  const s=btn.dataset.save;
+  try{ const body=collect(s,schemaKeys[s]); const r=await api('/api/config/'+s,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    show('save-msg-'+s,'已保存，revision='+r.revision,'ok');
+    if(s==='transcode'||s==='cluster') await loadThreadAllocation();
+  }catch(e){show('save-msg-'+s,e.message,'err');}
+});
+$('testStorage').onclick=async()=>{try{const r=await api('/api/config/storage/test',{method:'POST'});show('save-msg-storage',r.message,r.ok?'ok':'err');}catch(e){show('save-msg-storage',e.message,'err');}};
+
+/* ---------- 集群与任务 ---------- */
+async function refreshCluster(){
+  try{
+    const [info,peers]=await Promise.all([api('/api/cluster/info'),api('/api/cluster/peers')]);
+    show('clusterBox',info); $('peersBox').innerHTML='<table><thead><tr><th>host</th><th>port</th></tr></thead><tbody>'+
+      peers.map(p=>`<tr><td>${p.host}</td><td>${p.port||'-'}</td></tr>`).join('')+'</tbody></table>'+(peers.length?'':'<div class="msg">注册中心暂无实例</div>');
+  }catch(e){show('clusterBox',e.message,'err');}
+}
+$('refreshCluster').onclick=refreshCluster;
+$('placeBtn').onclick=async()=>{try{show('placeBox',await api('/api/cluster/placement?videoId='+encodeURIComponent($('placeVideo').value)));}catch(e){show('placeBox',e.message,'err');}};
+
+/* ---------- 实时处理负载 ---------- */
+async function refreshWorkload(){
+  try{
+    const w=await api('/api/cluster/workload');
+    $('wlJobs').textContent=w.totalActiveJobs;
+    $('wlVideos').textContent=w.totalActiveVideos;
+    $('wlNodes').textContent=w.busyNodes+' 繁忙 / '+w.idleNodes+' 空闲';
+    $('wlStrategy').textContent=w.strategy+' / '+w.capacityPerNode;
+    const labels={BUSY:'繁忙',IDLE:'空闲',OFFLINE:'离线'};
+    const style={BUSY:'background:#fef3c7;color:#92400e',IDLE:'background:#ecfdf5;color:#166534',OFFLINE:'background:#f3f4f6;color:#6b7280'};
+    $('workloadTable').querySelector('tbody').innerHTML=w.nodes.map(n=>`<tr><td><code>${n.nodeId}</code></td><td>${n.activeJobs}</td><td>${n.activeVideos}</td><td>${n.capacity}</td><td>${n.loadPercent}%</td><td><span class="tag" style="${style[n.status]||''}">${labels[n.status]||n.status}</span>${n.member?'':' · 已离线'}</td><td>${n.self?'当前节点':'—'}</td></tr>`).join('')||'<tr><td colspan="7">暂无节点</td></tr>';
+  }catch(e){ $('wlJobs').textContent='加载失败：'+e.message; }
+}
+$('refreshWorkload').onclick=refreshWorkload;
+setInterval(()=>{
+  const active=document.querySelector('#tabs button.active');
+  if(active && active.dataset.tab==='workload' && $('workloadAuto').checked) refreshWorkload();
+},5000);
+
+async function refreshJobs(){
+  try{const list=await api('/api/jobs?limit=100');
+    $('jobsTable').querySelector('tbody').innerHTML=list.map(j=>`<tr><td><code>${j.jobId}</code></td><td>${j.status}</td><td>${j.renditionCount}</td><td>${j.outputCount}</td><td>${j.sourceUrl?`<a href="${j.sourceUrl}" target="_blank" rel="noopener">在线看</a>`:'—'}</td><td>${j.createdAt}</td></tr>`).join('')||'<tr><td colspan="6">暂无任务</td></tr>';
+  }catch(e){show('jobs',e.message,'err');}
+}
+$('refreshJobs').onclick=refreshJobs;
+</script>
+</body>
+</html>

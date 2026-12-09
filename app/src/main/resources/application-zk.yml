@@ -1,0 +1,9 @@
+# 启用：--spring.profiles.active=zk 或 SPRING_PROFILES_ACTIVE=zk
+app:
+  cluster:
+    discovery:
+      provider: zookeeper
+      service-name: video-hls-cluster
+      zookeeper:
+        connect-string: ${ZK_CONNECT_STRING:127.0.0.1:2181}
+        base-path: ${ZK_BASE_PATH:/services}
