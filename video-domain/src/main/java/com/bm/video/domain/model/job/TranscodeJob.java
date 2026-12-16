@@ -28,9 +28,26 @@ public final class TranscodeJob {
 
     public TranscodeJob(String jobId, String assetId, String sourceObjectKey, List<Rendition> renditions,
                         HlsOptions hls, boolean async, String callbackUrl, String callbackSecret, Instant createdAt) {
+        this(jobId, assetId, sourceObjectKey, renditions, hls, async, callbackUrl, callbackSecret, createdAt, false);
+    }
+
+    /**
+     * 仓储重建专用：历史任务由旧版导入创建，jobId 是独立生成的，与 assetId 不同。
+     * 读取这些行时不能再套用「两者一致」的新约束，否则整个任务列表都无法加载。
+     */
+    public static TranscodeJob restore(String jobId, String assetId, String sourceObjectKey,
+                                       List<Rendition> renditions, HlsOptions hls, boolean async,
+                                       String callbackUrl, String callbackSecret, Instant createdAt) {
+        return new TranscodeJob(jobId, assetId, sourceObjectKey, renditions, hls, async,
+                callbackUrl, callbackSecret, createdAt, true);
+    }
+
+    private TranscodeJob(String jobId, String assetId, String sourceObjectKey, List<Rendition> renditions,
+                         HlsOptions hls, boolean async, String callbackUrl, String callbackSecret,
+                         Instant createdAt, boolean restored) {
         String validJobId = BusinessId.requireValid(jobId, "jobId");
         String validAssetId = BusinessId.requireValid(assetId, "assetId");
-        if (!validJobId.equals(validAssetId)) {
+        if (!restored && !validJobId.equals(validAssetId)) {
             throw new IllegalArgumentException("jobId 必须与 assetId 一致");
         }
         // 允许空列表：执行阶段按源视频分辨率自动生成 original 档位

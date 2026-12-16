@@ -33,6 +33,12 @@ public interface ObjectStorage {
     /** 对外可下载地址（预签名或 public baseUrl 拼接）。 */
     String downloadUrl(String key);
 
+    /** 强制预签名直连地址（配置地址 + 临时 token），忽略 publicBaseUrl。 */
+    String presignedUrl(String key);
+
+    /** 按下载模式返回对外地址：PUBLIC 用公开直链，其余用预签名。 */
+    String playbackUrl(String key);
+
     /**
      * 预签名分片上传地址：前端拿到后直接 PUT 到 RustFS，不经后端中转。
      * @param key       目标对象键

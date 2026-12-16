@@ -106,7 +106,7 @@
     <div class="card">
       <h2>对象存储（RustFS / S3）</h2>
       <div id="cfg-storage"></div>
-      <p class="hint">publicBaseUrl 留空则用 endpoint 生成预签名地址；填写时只取 scheme://host:port 作为浏览器可见的 RustFS 地址。上传与下载均返回「配置地址 + 临时签名 token」。</p>
+      <p class="hint">publicBaseUrl 留空则用 endpoint 生成预签名地址；填写时只取 scheme://host:port 作为浏览器可见的 RustFS 地址。<b>downloadMode</b>：PROXY=全部经 JVM 代理；PRESIGNED_SEGMENTS=分片预签名直连、m3u8 走代理且签名即时生成不过期（推荐）；PRESIGNED_ALL=m3u8 与分片全预签名直连但签名会过期；PUBLIC=公开桶普通直连（需配 publicBaseUrl 且桶可匿名读）。</p>
       <div class="msg" id="save-msg-storage"></div>
       <button class="action" data-save="storage">保存存储配置</button>
       <button class="action secondary" id="testStorage">测试连接</button>
@@ -232,6 +232,10 @@ function fields(schema, values, prefix='') {
       const opts=[['weighted_average','加权平均（默认）'],['least_shards','最少分片'],['round_robin','轮询']];
       html+=`<label>${label}</label><select id="${id}">`+opts.map(([v,t])=>`<option value="${v}"${v===val?' selected':''}>${t}</option>`).join('')+`</select>`;
     }
+    else if (key==='downloadMode') {
+      const opts=[['PROXY','全部经 JVM 代理'],['PRESIGNED_SEGMENTS','分片预签名直连（推荐）'],['PRESIGNED_ALL','全部预签名直连'],['PUBLIC','公开桶普通直连']];
+      html+=`<label>${label}</label><select id="${id}">`+opts.map(([v,t])=>`<option value="${v}"${v===val?' selected':''}>${t}</option>`).join('')+`</select>`;
+    }
     else if (typeof val==='boolean') html+=`<label>${label}</label><select id="${id}"><option value="true"${val?' selected':''}>是</option><option value="false"${!val?' selected':''}>否</option></select>`;
     else if (typeof val==='number') html+=`<label>${label}</label><input id="${id}" type="number" step="any" value="${val}">`;
     else if (Array.isArray(val)) html+=`<label>${label}（逗号分隔）</label><input id="${id}" value="${val.join(',')}">`;
@@ -252,7 +256,7 @@ function collect(section, values) {
   return out;
 }
 const sections=['storage','upload','hls','transcode','sharding','cluster','callback'];
-const schemaKeys={storage:['endpoint','region','bucket','accessKey','secretKey','pathStyleAccess','publicBaseUrl','presignExpirySeconds','autoCreateBucket'],
+const schemaKeys={storage:['endpoint','region','bucket','accessKey','secretKey','pathStyleAccess','publicBaseUrl','downloadMode','presignExpirySeconds','autoCreateBucket'],
  upload:['chunkSizeMb','maxFileSizeMb','maxChunksPerUpload','allowedExtensions','sessionTtlHours','requireFileHash'],
  hls:['name','segmentSeconds','playlistSize','pathMode','baseUrl','segmentFormat','masterPlaylist','aes128','keyUri','encoderPresetH264','encoderPresetH265','encoderPresetAv1','crf'],
  transcode:['maxConcurrentJobsPerNode','maxConcurrentRenditions','ffmpegThreadMode','ffmpegThreadsPerProcess','ffmpegCpuRatio','cpuReserveCores','tempDirectory','retryLimit','retryBackoffMs','maxRenditionsPerJob','deleteSourceAfterSuccess','syncTimeoutSeconds'],

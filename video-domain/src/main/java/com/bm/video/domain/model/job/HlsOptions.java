@@ -34,4 +34,16 @@ public record HlsOptions(
     public String normalizedBaseUrl() {
         return baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
     }
+
+    /** 强制按 ABSOLUTE + 运行时 URL 解析器重写分片 URI（用于预签名/公开直连模式）。 */
+    public HlsOptions forcedAbsolute() {
+        return new HlsOptions(segmentSeconds, playlistSize, PathMode.ABSOLUTE, null,
+                segmentFormat, masterPlaylist, aes128, keyUri);
+    }
+
+    /** 强制保留 RELATIVE 分片 URI（由播放代理在返回时即时重写为直连地址）。 */
+    public HlsOptions forcedRelative() {
+        return new HlsOptions(segmentSeconds, playlistSize, PathMode.RELATIVE, null,
+                segmentFormat, masterPlaylist, aes128, keyUri);
+    }
 }

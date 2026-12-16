@@ -108,7 +108,7 @@ public final class JdbcTranscodeJobRepository implements TranscodeJobRepository 
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("任务 JSON 解析失败", e);
         }
-        TranscodeJob job = new TranscodeJob(rs.getString("job_id"), rs.getString("asset_id"),
+        TranscodeJob job = TranscodeJob.restore(rs.getString("job_id"), rs.getString("asset_id"),
                 rs.getString("source_object_key"), renditions, hls, rs.getBoolean("async"),
                 rs.getString("callback_url"), rs.getString("callback_secret"),
                 toInstant(rs.getTimestamp("created_at")));

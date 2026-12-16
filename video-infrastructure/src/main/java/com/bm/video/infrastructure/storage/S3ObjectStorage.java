@@ -172,14 +172,30 @@ public final class S3ObjectStorage implements ObjectStorage {
 
     @Override
     public String downloadUrl(String key) {
+        // 源视频预览等场景始终用预签名（配置地址 + 临时 token），私有桶无需后端中转
+        return presignedUrl(key);
+    }
+
+    @Override
+    public String presignedUrl(String key) {
         Holder h = holder();
         ensureCors(h);
         StorageSettings settings = h.settings;
-        // 下载也走预签名：返回配置地址 + 临时 token，私有桶不需要后端中转
         return h.presigner.presignGetObject(GetObjectPresignRequest.builder()
                 .signatureDuration(Duration.ofSeconds(settings.getPresignExpirySeconds()))
                 .getObjectRequest(GetObjectRequest.builder().bucket(settings.getBucket()).key(key).build())
                 .build()).url().toString();
+    }
+
+    @Override
+    public String playbackUrl(String key) {
+        Holder h = holder();
+        StorageSettings settings = h.settings;
+        if (settings.getDownloadMode() == com.bm.video.domain.model.config.DownloadMode.PUBLIC) {
+            String base = settings.getPublicBaseUrl();
+            if (base != null && !base.isBlank()) return base.replaceAll("/+$", "") + "/" + key;
+        }
+        return presignedUrl(key);
     }
 
     @Override

@@ -14,5 +14,5 @@ public record ImportCommand(
         @Schema(description = "是否异步执行；异步时立即返回 jobId") boolean async,
         @Schema(description = "异步完成后的回调地址") String callbackUrl,
         @Schema(description = "回调签名密钥") String callbackSecret,
-        @Schema(description = "任务 ID，可自定义；留空则使用 assetId，传入时必须与 assetId 一致") String jobId) {
+        @Schema(description = "兼容字段；以 assetId 为准，传入不一致值时被忽略") String jobId) {
 }

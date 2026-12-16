@@ -11,6 +11,8 @@ public final class StorageSettings {
     private boolean pathStyleAccess = true;
     /** 对外 RustFS 地址，预签名 URL 用它取 scheme://host:port；留空则用 endpoint。 */
     private String publicBaseUrl = "";
+    /** HLS 播放/下载直连模式，默认仍走 JVM 代理。 */
+    private DownloadMode downloadMode = DownloadMode.PROXY;
     private int presignExpirySeconds = 3600;
     private boolean autoCreateBucket = true;
 
@@ -28,6 +30,8 @@ public final class StorageSettings {
     public void setPathStyleAccess(boolean pathStyleAccess) { this.pathStyleAccess = pathStyleAccess; }
     public String getPublicBaseUrl() { return publicBaseUrl; }
     public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
+    public DownloadMode getDownloadMode() { return downloadMode == null ? DownloadMode.PROXY : downloadMode; }
+    public void setDownloadMode(DownloadMode downloadMode) { this.downloadMode = downloadMode; }
     public int getPresignExpirySeconds() { return presignExpirySeconds; }
     public void setPresignExpirySeconds(int presignExpirySeconds) { this.presignExpirySeconds = presignExpirySeconds; }
     public boolean isAutoCreateBucket() { return autoCreateBucket; }

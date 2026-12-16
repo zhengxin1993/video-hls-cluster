@@ -5,6 +5,7 @@ import com.bm.video.application.service.internal.RenditionOutcome;
 import com.bm.video.domain.event.JobCompletedEvent;
 import com.bm.video.domain.event.JobFailedEvent;
 import com.bm.video.domain.model.config.AppConfig;
+import com.bm.video.domain.model.config.DownloadMode;
 import com.bm.video.domain.model.job.*;
 import com.bm.video.domain.repository.NodeJobAssignmentRepository;
 import com.bm.video.domain.repository.TranscodeJobRepository;
@@ -23,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /** 转码切片用例的执行编排：下载 → 探测 → 多清晰度切片 → 上传 → 回调。 */
@@ -72,6 +74,10 @@ public final class JobExecutionService {
             assignments.assign(jobId, nodeIdentity.nodeId(), job.assetId());
 
             AppConfig config = configService.current();
+            DownloadMode downloadMode = config.getStorage().getDownloadMode();
+            // 直连模式：m3u8 本身也走对象存储，播放列表内的分片 URI 写成直连地址
+            boolean directPlaylist = downloadMode == DownloadMode.PRESIGNED_ALL
+                    || downloadMode == DownloadMode.PUBLIC;
             FfmpegThreadAllocation allocation = FfmpegThreadAllocation.from(
                     config, Runtime.getRuntime().availableProcessors());
             log.info("ffmpeg 线程预算 jobId={} cpu={} outer={} threadsPerProcess={} total={} fixed={} oversubscribed={}",
@@ -132,10 +138,13 @@ public final class JobExecutionService {
                         throw new IllegalStateException("切片失败 " + outcome.rendition().id()
                                 + ": " + outcome.error());
                     }
+                    String playlistKey = VideoSlicingPolicy.playlistKey(task.objectPrefix());
+                    String m3u8Url = directPlaylist
+                            ? storage.playbackUrl(playlistKey)
+                            : playbackBase + "/api/hls/" + jobId + "/" + outcome.rendition().id() + "/index.m3u8";
                     outputs.removeIf(o -> o.renditionId().equals(outcome.rendition().id()));
                     outputs.add(new OutputArtifact(outcome.rendition().id(), outcome.rendition().resolution(),
-                            outcome.rendition().codec(),
-                            playbackBase + "/api/hls/" + jobId + "/" + outcome.rendition().id() + "/index.m3u8",
+                            outcome.rendition().codec(), m3u8Url,
                             null, outcome.segmentCount(), task.objectPrefix()));
                     task.markCompleted(outcome.segmentCount());
                     jobs.updateSliceTask(task);
@@ -147,11 +156,15 @@ public final class JobExecutionService {
 
             String masterUrl = null;
             if (job.hls().masterPlaylist()) {
-                byte[] master = M3u8UriRewriter.masterPlaylist(job.hls(), outputs, renditions,
-                        storage::downloadUrl);
-                storage.putObject(VideoSlicingPolicy.masterKey(jobId), master,
-                        "application/vnd.apple.mpegurl");
-                masterUrl = playbackBase + "/api/hls/" + jobId + "/master.m3u8";
+                HlsOptions masterOptions = directPlaylist ? job.hls().forcedAbsolute() : job.hls();
+                Function<String, String> masterResolver = directPlaylist
+                        ? storage::playbackUrl : storage::downloadUrl;
+                byte[] master = M3u8UriRewriter.masterPlaylist(masterOptions, outputs, renditions, masterResolver);
+                String masterKey = VideoSlicingPolicy.masterKey(jobId);
+                storage.putObject(masterKey, master, "application/vnd.apple.mpegurl");
+                masterUrl = directPlaylist
+                        ? storage.playbackUrl(masterKey)
+                        : playbackBase + "/api/hls/" + jobId + "/master.m3u8";
             }
             if (masterUrl != null) {
                 final String finalMasterUrl = masterUrl;
@@ -209,8 +222,14 @@ public final class JobExecutionService {
                 String name = file.getFileName().toString();
                 String key = prefix + "/" + name;
                 if (name.endsWith(".m3u8")) {
-                    byte[] content = M3u8UriRewriter.rewrite(Files.readAllBytes(file), job.hls(), prefix,
-                            storage::downloadUrl);
+                    // PROXY / PRESIGNED_SEGMENTS 保持相对分片 URI（由播放代理即时改写成直连地址）；
+                    // PRESIGNED_ALL / PUBLIC 在切片时直接写绝对直连 URI。
+                    DownloadMode mode = config.getStorage().getDownloadMode();
+                    boolean direct = mode == DownloadMode.PRESIGNED_ALL || mode == DownloadMode.PUBLIC;
+                    Function<String, String> resolver = direct ? storage::playbackUrl : storage::downloadUrl;
+                    HlsOptions playlistOptions = direct ? job.hls().forcedAbsolute() : job.hls();
+                    byte[] content = M3u8UriRewriter.rewrite(Files.readAllBytes(file),
+                            playlistOptions, prefix, resolver);
                     storage.putObject(key, content, "application/vnd.apple.mpegurl");
                 } else if (name.endsWith(".bin")) {
                     storage.putObject(key, Files.readAllBytes(file), "application/octet-stream");

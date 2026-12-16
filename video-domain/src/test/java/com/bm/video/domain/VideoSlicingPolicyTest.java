@@ -44,6 +44,18 @@ class VideoSlicingPolicyTest {
     }
 
     @Test
+    void restoreAllowsLegacyJobWithIndependentId() {
+        // 历史任务 jobId 与 assetId 不一致：构造函数仍应拒绝，仓储恢复路径必须允许
+        assertThrows(IllegalArgumentException.class, () -> new TranscodeJob("job-old", "asset-old", "source.mp4",
+                List.of(), null, false, null, null, Instant.now()));
+
+        TranscodeJob restored = TranscodeJob.restore("job-old", "asset-old", "source.mp4",
+                List.of(), null, false, null, null, Instant.now());
+        assertEquals("job-old", restored.jobId());
+        assertEquals("asset-old", restored.assetId());
+    }
+
+    @Test
     void deterministicOutputKeysAndNoRepeatSlicing() {
         TranscodeJob job = new TranscodeJob("job-1", "job-1", "source.mp4",
                 List.of(Rendition.of("r1", 1280, 720, Codec.H264)),

@@ -28,8 +28,14 @@ class ImportApplicationServiceTest {
     }
 
     @Test
-    void rejectsConflictingOrMissingIds() {
-        assertThrows(IllegalArgumentException.class, () -> resolveIds("asset-1", "asset-2"));
+    void conflictingJobIdIsIgnoredAssetIdWins() {
+        ImportApplicationService.Ids ids = resolveIds("asset-1", "asset-2");
+        assertEquals("asset-1", ids.assetId());
+        assertEquals("asset-1", ids.jobId());
+    }
+
+    @Test
+    void rejectsMissingOrInvalidIds() {
         assertThrows(IllegalArgumentException.class, () -> resolveIds(null, null));
         assertThrows(IllegalArgumentException.class, () -> resolveIds("bad id", null));
     }

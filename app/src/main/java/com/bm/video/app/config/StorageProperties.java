@@ -1,5 +1,6 @@
 package com.bm.video.app.config;
 
+import com.bm.video.domain.model.config.DownloadMode;
 import com.bm.video.domain.model.config.StorageSettings;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -14,6 +15,7 @@ public final class StorageProperties {
     private String secretKey = "rustfs12345";
     private boolean pathStyleAccess = true;
     private String publicBaseUrl = "";
+    private DownloadMode downloadMode = DownloadMode.PROXY;
     private int presignExpirySeconds = 3600;
     private boolean autoCreateBucket = true;
 
@@ -26,6 +28,7 @@ public final class StorageProperties {
         settings.setSecretKey(secretKey);
         settings.setPathStyleAccess(pathStyleAccess);
         settings.setPublicBaseUrl(publicBaseUrl);
+        settings.setDownloadMode(downloadMode == null ? DownloadMode.PROXY : downloadMode);
         settings.setPresignExpirySeconds(presignExpirySeconds);
         settings.setAutoCreateBucket(autoCreateBucket);
         return settings;
@@ -45,6 +48,8 @@ public final class StorageProperties {
     public void setPathStyleAccess(boolean pathStyleAccess) { this.pathStyleAccess = pathStyleAccess; }
     public String getPublicBaseUrl() { return publicBaseUrl; }
     public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
+    public DownloadMode getDownloadMode() { return downloadMode; }
+    public void setDownloadMode(DownloadMode downloadMode) { this.downloadMode = downloadMode; }
     public int getPresignExpirySeconds() { return presignExpirySeconds; }
     public void setPresignExpirySeconds(int presignExpirySeconds) { this.presignExpirySeconds = presignExpirySeconds; }
     public boolean isAutoCreateBucket() { return autoCreateBucket; }

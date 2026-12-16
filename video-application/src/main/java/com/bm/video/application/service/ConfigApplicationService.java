@@ -73,6 +73,9 @@ public final class ConfigApplicationService {
         if (!Objects.equals(target.getPublicBaseUrl(), defaults.getPublicBaseUrl())) {
             target.setPublicBaseUrl(defaults.getPublicBaseUrl()); changed = true;
         }
+        if (target.getDownloadMode() != defaults.getDownloadMode()) {
+            target.setDownloadMode(defaults.getDownloadMode()); changed = true;
+        }
         if (target.getPresignExpirySeconds() != defaults.getPresignExpirySeconds()) {
             target.setPresignExpirySeconds(defaults.getPresignExpirySeconds()); changed = true;
         }

@@ -59,6 +59,9 @@ app:
     # 对外 RustFS 地址：只取 scheme://host:port 用于生成预签名上传/下载 URL（配置地址 + 临时 token）
     # 留空则用 endpoint 生成；私有桶不要填 CDN 直链，否则预签名会被拒
     public-base-url: ${S3_PUBLIC_BASE_URL:}
+    # HLS 下载模式：PROXY(全经JVM代理) / PRESIGNED_SEGMENTS(分片预签名直连,推荐) /
+    # PRESIGNED_ALL(m3u8+分片全预签名直连,签名会过期) / PUBLIC(公开桶普通直连)
+    download-mode: ${S3_DOWNLOAD_MODE:PROXY}
     presign-expiry-seconds: ${S3_PRESIGN_EXPIRY_SECONDS:3600}
     auto-create-bucket: ${S3_AUTO_CREATE_BUCKET:true}
   cluster:

@@ -1,6 +1,10 @@
 package com.bm.video.app.web;
 
 import com.bm.video.application.port.ObjectStorage;
+import com.bm.video.application.service.ConfigApplicationService;
+import com.bm.video.application.service.M3u8UriRewriter;
+import com.bm.video.domain.model.config.DownloadMode;
+import com.bm.video.domain.model.job.HlsOptions;
 import com.bm.video.domain.model.job.OutputArtifact;
 import com.bm.video.domain.model.job.TranscodeJob;
 import com.bm.video.domain.repository.TranscodeJobRepository;
@@ -16,25 +20,29 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-/** HLS 播放代理：对外暴露稳定、无签名参数的 m3u8 / 分片地址。 */
+/** HLS 播放入口：PROXY 模式代理全部内容；PRESIGNED_SEGMENTS 模式只代理 m3u8 并把分片改写成预签名直连地址。 */
 @RestController
 @RequestMapping("/api/hls")
-@Tag(name = "HLS Playback", description = "代理访问 m3u8 与分片，客户端不接触对象存储签名")
+@Tag(name = "HLS Playback", description = "m3u8 稳定入口；分片在 PRESIGNED_SEGMENTS 模式下直连对象存储")
 public class HlsPlaybackController {
 
     private final TranscodeJobRepository jobs;
     private final ObjectStorage storage;
+    private final ConfigApplicationService config;
 
-    public HlsPlaybackController(TranscodeJobRepository jobs, ObjectStorage storage) {
+    public HlsPlaybackController(TranscodeJobRepository jobs, ObjectStorage storage,
+                                 ConfigApplicationService config) {
         this.jobs = jobs;
         this.storage = storage;
+        this.config = config;
     }
 
     @GetMapping("/{jobId}/master.m3u8")
     @Operation(summary = "获取主播放列表")
     public ResponseEntity<byte[]> master(@PathVariable String jobId) {
-        requireJob(jobId);
-        return serve(VideoSlicingPolicy.masterKey(jobId), "application/vnd.apple.mpegurl");
+        TranscodeJob job = requireJob(jobId);
+        // 主列表不含分片，保留相对档位路径即可（各档位 m3u8 仍由本入口返回并即时改签）
+        return serve(VideoSlicingPolicy.masterKey(jobId), "application/vnd.apple.mpegurl", null, job);
     }
 
     @GetMapping("/{jobId}/{renditionId}/{file:.+}")
@@ -56,7 +64,7 @@ public class HlsPlaybackController {
                 .map(OutputArtifact::objectPrefix)
                 .findFirst()
                 .orElse("hls/jobs/" + jobId + "/" + renditionId);
-        return serve(prefix + "/" + file, contentType(file));
+        return serve(prefix + "/" + file, contentType(file), file.endsWith(".m3u8") ? prefix : null, job);
     }
 
     private TranscodeJob requireJob(String jobId) {
@@ -65,7 +73,8 @@ public class HlsPlaybackController {
                 .orElseThrow(() -> new IllegalArgumentException("任务不存在: " + jobId));
     }
 
-    private ResponseEntity<byte[]> serve(String key, String contentType) {
+    private ResponseEntity<byte[]> serve(String key, String contentType, String playlistPrefix,
+                                         TranscodeJob job) {
         if (!storage.exists(key)) {
             return ResponseEntity.notFound().build();
         }
@@ -73,6 +82,13 @@ public class HlsPlaybackController {
             byte[] bytes = in.readAllBytes();
             if ("application/vnd.apple.mpegurl".equals(contentType)) {
                 bytes = sanitizeKeyUri(bytes);
+                // PRESIGNED_SEGMENTS：m3u8 仍走代理，但把分片/密钥 URI 即时改成预签名直连地址。
+                // 签名按请求生成，不会因存储里的旧签名过期；大文件分片不再经过 JVM。
+                if (playlistPrefix != null
+                        && config.current().getStorage().getDownloadMode() == DownloadMode.PRESIGNED_SEGMENTS) {
+                    HlsOptions options = job.hls().forcedAbsolute();
+                    bytes = M3u8UriRewriter.rewrite(bytes, options, playlistPrefix, storage::presignedUrl);
+                }
             }
             return ResponseEntity.ok()
                     .contentType(MediaType.parseMediaType(contentType))

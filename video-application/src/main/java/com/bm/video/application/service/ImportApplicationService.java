@@ -54,7 +54,10 @@ public final class ImportApplicationService {
                 new ImportAccepted(job.jobId(), "ACCEPTED", "任务已提交，完成后回调 " + job.callbackUrl()));
     }
 
-    /** assetId 与 jobId 是同一个业务标识；调用方可以只传其中一个，但两者不能冲突。 */
+    /**
+     * assetId 与 jobId 是同一个业务标识：以 assetId 为准，jobId 只是兼容字段。
+     * 只传 jobId 时用它作为 assetId；两者都传且不一致时忽略 jobId，避免调用方两个字段填不同值而报参数错误。
+     */
     static Ids resolveIds(String assetId, String jobId) {
         boolean hasAsset = assetId != null && !assetId.isBlank();
         boolean hasJob = jobId != null && !jobId.isBlank();
@@ -62,11 +65,7 @@ public final class ImportApplicationService {
             throw new IllegalArgumentException("assetId 或 jobId 至少提供一个");
         }
         String resolvedAsset = BusinessId.requireValid(hasAsset ? assetId : jobId, "assetId");
-        String resolvedJob = hasJob ? BusinessId.requireValid(jobId, "jobId") : resolvedAsset;
-        if (!resolvedAsset.equals(resolvedJob)) {
-            throw new IllegalArgumentException("jobId 必须与 assetId 一致");
-        }
-        return new Ids(resolvedAsset, resolvedJob);
+        return new Ids(resolvedAsset, resolvedAsset);
     }
 
     record Ids(String assetId, String jobId) {}
