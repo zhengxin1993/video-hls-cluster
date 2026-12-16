@@ -11,7 +11,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/uploads")
-@Tag(name = "Upload", description = "分片断点续传：init → chunks → complete")
+@Tag(name = "Upload", description = "预签名直传 RustFS：init 返回每片 presigned URL，前端直传后 complete")
 public class UploadController {
 
     private final UploadApplicationService uploads;
@@ -21,14 +21,16 @@ public class UploadController {
     }
 
     @PostMapping("/init")
-    @Operation(summary = "初始化/恢复上传会话",
-            description = "相同 fileHash + fileSize 会恢复未完成会话，返回已上传分片序号，前端只补缺失分片")
+    @Operation(summary = "初始化/恢复上传会话并下发预签名地址",
+            description = "相同 fileHash + fileSize 会恢复未完成会话；tickets 给出每个缺失分片的预签名 URL，前端直传 RustFS")
     public UploadInitResult init(@RequestBody UploadInitCommand command) {
         return uploads.init(command);
     }
 
+    @Deprecated
     @PostMapping(value = "/{uploadId}/chunks/{index}", consumes = "multipart/form-data")
-    @Operation(summary = "上传单个分片", description = "相同 index + checksum 重复提交幂等返回原 ETag")
+    @Operation(summary = "（兼容旧客户端）经后端上传单个分片",
+            description = "新客户端应使用 init 返回的预签名 URL 直传 RustFS；此端点保留仅为兼容")
     public ChunkUploadResult chunk(@PathVariable String uploadId,
                                    @PathVariable int index,
                                    @RequestParam("chunk") MultipartFile chunk,

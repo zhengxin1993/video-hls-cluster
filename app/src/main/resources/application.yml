@@ -56,7 +56,8 @@ app:
     access-key: ${S3_ACCESS_KEY:rustfs}
     secret-key: ${S3_SECRET_KEY:rustfs12345}
     path-style-access: ${S3_PATH_STYLE:true}
-    # 留空则使用 S3 预签名 URL；RustFS 私有桶直接用普通地址访问会 AccessDenied
+    # 对外 RustFS 地址：只取 scheme://host:port 用于生成预签名上传/下载 URL（配置地址 + 临时 token）
+    # 留空则用 endpoint 生成；私有桶不要填 CDN 直链，否则预签名会被拒
     public-base-url: ${S3_PUBLIC_BASE_URL:}
     presign-expiry-seconds: ${S3_PRESIGN_EXPIRY_SECONDS:3600}
     auto-create-bucket: ${S3_AUTO_CREATE_BUCKET:true}

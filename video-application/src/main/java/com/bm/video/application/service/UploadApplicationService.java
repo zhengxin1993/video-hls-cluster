@@ -15,6 +15,7 @@ import com.bm.video.domain.service.BusinessId;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -75,27 +76,8 @@ public final class UploadApplicationService {
         }
         if (session != null && session.status() != UploadStatus.COMPLETED
                 && session.status() != UploadStatus.ABORTED && session.chunkSize() == chunkSize) {
-            if (staged(session)) {
-                // 小分片模式：以 S3 上的暂存对象为准对齐本地记录
-                Map<Integer, UploadPart> aligned = new LinkedHashMap<>();
-                for (UploadPart part : session.parts().values()) {
-                    if (storage.exists(stagedChunkKey(session, part.index()))) {
-                        aligned.put(part.index(), part);
-                    }
-                }
-                session.replaceParts(aligned);
-            } else {
-                // S3 multipart 模式：用对象存储实际已存在的 part 对齐本地记录
-                List<StoredPart> stored = storage.listParts(sourceKey(session), session.storageUploadId());
-                Map<Integer, UploadPart> aligned = new LinkedHashMap<>();
-                for (StoredPart part : stored) {
-                    int index = part.partNumber() - 1;
-                    if (index >= 0 && index < session.totalChunks()) {
-                        aligned.put(index, new UploadPart(index, part.etag(), part.size(), "remote", Instant.now()));
-                    }
-                }
-                session.replaceParts(aligned);
-            }
+            // 前端预签名直传绕过了后端，进度以 RustFS 实际存在的分片为准
+            syncPartsFromStorage(session);
             resumed = true;
         } else {
             String uploadId = UUID.randomUUID().toString();
@@ -110,7 +92,7 @@ public final class UploadApplicationService {
         if (requestedAssetId != null) session.assignAssetId(requestedAssetId);
         sessions.save(session);
         return new UploadInitResult(session.uploadId(), chunkSize, session.totalChunks(),
-                new ArrayList<>(session.parts().keySet()), resumed);
+                new ArrayList<>(session.parts().keySet()), resumed, presignTickets(session));
     }
 
     public ChunkUploadResult uploadChunk(String uploadId, int index, byte[] data, String checksum) {
@@ -148,6 +130,7 @@ public final class UploadApplicationService {
             VideoAsset asset = assets.findById(session.assetId()).orElseThrow();
             return new UploadCompleteResult(asset.assetId(), asset.objectKey(), asset.size());
         }
+        syncPartsFromStorage(session);
         if (!session.isComplete()) {
             throw new IllegalStateException("还有缺失分片: " + session.missingChunks());
         }
@@ -179,12 +162,14 @@ public final class UploadApplicationService {
 
     public UploadStatusResult status(String uploadId) {
         UploadSession s = require(uploadId);
+        syncPartsFromStorage(s);
         return new UploadStatusResult(s.uploadId(), s.status().name(), s.fileSize(), s.totalChunks(),
                 new ArrayList<>(s.parts().keySet()), s.assetId(), s.createdAt());
     }
 
     public void abort(String uploadId) {
         UploadSession s = require(uploadId);
+        syncPartsFromStorage(s);
         if (s.status() == UploadStatus.COMPLETED) {
             throw new IllegalStateException("已完成的上传不能撤销");
         }
@@ -206,6 +191,41 @@ public final class UploadApplicationService {
 
     private static boolean staged(UploadSession session) {
         return session.chunkSize() < MIN_S3_PART_BYTES;
+    }
+
+    /** 为每个尚未上传的分片生成预签名直传地址；已存在的分片前端会跳过。 */
+    private List<UploadTicket> presignTickets(UploadSession session) {
+        Duration expiry = Duration.ofSeconds(configService.current().getStorage().getPresignExpirySeconds());
+        List<UploadTicket> tickets = new ArrayList<>();
+        for (int i = 0; i < session.totalChunks(); i++) {
+            if (session.parts().containsKey(i)) continue;
+            String url = staged(session)
+                    ? storage.presignPutObject(stagedChunkKey(session, i), expiry)
+                    : storage.presignUploadPart(sourceKey(session), session.storageUploadId(), i + 1, expiry);
+            tickets.add(new UploadTicket(i, url));
+        }
+        return tickets;
+    }
+
+    /** 前端预签名直传不经过 uploadChunk，进度以对象存储中的实际分片为准。 */
+    private void syncPartsFromStorage(UploadSession session) {
+        if (session.status() == UploadStatus.COMPLETED || session.status() == UploadStatus.ABORTED) return;
+        Map<Integer, UploadPart> aligned = new LinkedHashMap<>();
+        if (staged(session)) {
+            for (int i = 0; i < session.totalChunks(); i++) {
+                if (storage.exists(stagedChunkKey(session, i))) {
+                    aligned.put(i, new UploadPart(i, "staged-" + i, 0, null, Instant.now()));
+                }
+            }
+        } else if (session.storageUploadId() != null) {
+            for (StoredPart part : storage.listParts(sourceKey(session), session.storageUploadId())) {
+                int index = part.partNumber() - 1;
+                if (index >= 0 && index < session.totalChunks()) {
+                    aligned.put(index, new UploadPart(index, part.etag(), part.size(), "remote", Instant.now()));
+                }
+            }
+        }
+        session.replaceParts(aligned);
     }
 
     private static String stagedChunkKey(UploadSession session, int index) {

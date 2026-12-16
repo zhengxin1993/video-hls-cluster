@@ -106,6 +106,7 @@
     <div class="card">
       <h2>对象存储（RustFS / S3）</h2>
       <div id="cfg-storage"></div>
+      <p class="hint">publicBaseUrl 留空则用 endpoint 生成预签名地址；填写时只取 scheme://host:port 作为浏览器可见的 RustFS 地址。上传与下载均返回「配置地址 + 临时签名 token」。</p>
       <div class="msg" id="save-msg-storage"></div>
       <button class="action" data-save="storage">保存存储配置</button>
       <button class="action secondary" id="testStorage">测试连接</button>
@@ -290,7 +291,7 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==='jobs') refreshJobs();
 });
 
-/* ---------- 上传 ---------- */
+/* ---------- 上传（预签名直传 RustFS） ---------- */
 let uploadState=null;
 async function uploadFile(){
   const file=$('upFile').files[0]; if(!file){show('upMsg','请先选择文件','err');return null;}
@@ -301,14 +302,18 @@ async function uploadFile(){
   const init=await api('/api/uploads/init',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({fileName:file.name,fileSize:file.size,contentType:file.type||'application/octet-stream',fileHash:hash,chunkSizeMb:Number($('upChunk').value),assetId:$('upAssetId').value.trim()||null})});
   uploadState=init;
-  show('upMsg',`上传中：会话 ${init.uploadId} · 共 ${init.totalChunks} 片，已存在 ${init.uploadedChunks.length} 片`,'ok');
-  const done=new Set(init.uploadedChunks);
-  for(let i=0;i<init.totalChunks;i++){
-    if(done.has(i)) continue;
-    const start=i*init.chunkSize, end=Math.min(file.size,start+init.chunkSize);
-    const fd=new FormData(); fd.append('chunk',file.slice(start,end),'chunk'+i);
-    await api(`/api/uploads/${init.uploadId}/chunks/${i}`,{method:'POST',body:fd});
-    $('upProgress').textContent=`已上传 ${i+1}/${init.totalChunks} 片`;
+  const done=new Set(init.uploadedChunks||[]);
+  show('upMsg',`预签名直传：会话 ${init.uploadId} · 共 ${init.totalChunks} 片，已存在 ${done.size} 片`,'ok');
+  let uploaded=done.size;
+  $('upProgress').textContent=`已上传 ${uploaded}/${init.totalChunks} 片`;
+  // 流式切片：按预签名票据逐片从 File 现切现传，fetch 以流式 body 直 PUT 到 RustFS，前端不缓存整文件
+  for(const ticket of (init.tickets||[])){
+    const start=ticket.index*init.chunkSize, end=Math.min(file.size,start+init.chunkSize);
+    const slice=file.slice(start,end);
+    const resp=await fetch(ticket.url,{method:'PUT',body:slice});
+    if(!resp.ok) throw new Error(`分片 ${ticket.index} 直传失败：HTTP ${resp.status}`);
+    uploaded++;
+    $('upProgress').textContent=`已直传 ${uploaded}/${init.totalChunks} 片`;
   }
   const result=await api(`/api/uploads/${init.uploadId}/complete`,{method:'POST'});
   $('upProgress').textContent=`上传完成，assetId=${result.assetId}`;

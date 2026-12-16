@@ -9,6 +9,7 @@ public final class StorageSettings {
     private String accessKey = "rustfs";
     private String secretKey = "rustfs12345";
     private boolean pathStyleAccess = true;
+    /** 对外 RustFS 地址，预签名 URL 用它取 scheme://host:port；留空则用 endpoint。 */
     private String publicBaseUrl = "";
     private int presignExpirySeconds = 3600;
     private boolean autoCreateBucket = true;

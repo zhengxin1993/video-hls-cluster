@@ -16,6 +16,8 @@ import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.model.*;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.UploadPartPresignRequest;
 
 import java.io.InputStream;
 import java.net.URI;
@@ -37,6 +39,7 @@ public final class S3ObjectStorage implements ObjectStorage {
 
     private final Supplier<AppConfig> configSupplier;
     private volatile Holder holder;
+    private volatile String corsAppliedFor;
 
     public S3ObjectStorage(ConfigApplicationService configService) {
         this.configSupplier = configService::snapshot;
@@ -169,17 +172,34 @@ public final class S3ObjectStorage implements ObjectStorage {
 
     @Override
     public String downloadUrl(String key) {
-        StorageSettings settings = configSupplier.get().getStorage();
-        String base = settings.getPublicBaseUrl();
-        if (base != null && !base.isBlank()) {
-            return base.replaceAll("/+$", "") + "/" + key;
-        }
         Holder h = holder();
-        String url = h.presigner.presignGetObject(GetObjectPresignRequest.builder()
+        ensureCors(h);
+        StorageSettings settings = h.settings;
+        // 下载也走预签名：返回配置地址 + 临时 token，私有桶不需要后端中转
+        return h.presigner.presignGetObject(GetObjectPresignRequest.builder()
                 .signatureDuration(Duration.ofSeconds(settings.getPresignExpirySeconds()))
                 .getObjectRequest(GetObjectRequest.builder().bucket(settings.getBucket()).key(key).build())
                 .build()).url().toString();
-        return url;
+    }
+
+    @Override
+    public String presignUploadPart(String key, String uploadId, int partNumber, Duration expiry) {
+        Holder h = holder();
+        ensureCors(h);
+        UploadPartRequest part = UploadPartRequest.builder()
+                .bucket(h.settings.getBucket()).key(key).uploadId(uploadId).partNumber(partNumber).build();
+        return h.presigner.presignUploadPart(UploadPartPresignRequest.builder()
+                .signatureDuration(expiry).uploadPartRequest(part).build()).url().toString();
+    }
+
+    @Override
+    public String presignPutObject(String key, Duration expiry) {
+        Holder h = holder();
+        ensureCors(h);
+        PutObjectRequest request = PutObjectRequest.builder()
+                .bucket(h.settings.getBucket()).key(key).build();
+        return h.presigner.presignPutObject(PutObjectPresignRequest.builder()
+                .signatureDuration(expiry).putObjectRequest(request).build()).url().toString();
     }
 
     @Override
@@ -195,6 +215,51 @@ public final class S3ObjectStorage implements ObjectStorage {
                 throw e;
             }
         }
+        ensureCors(h);
+    }
+
+    /** 浏览器直传/直下需要桶级 CORS（放行 OPTIONS 预检并暴露 ETag），每个配置指纹只下发一次。 */
+    private void ensureCors(Holder h) {
+        if (h.fingerprint.equals(corsAppliedFor)) return;
+        synchronized (this) {
+            if (h.fingerprint.equals(corsAppliedFor)) return;
+            try {
+                h.client.putBucketCors(PutBucketCorsRequest.builder()
+                        .bucket(h.settings.getBucket())
+                        .corsConfiguration(CORSConfiguration.builder()
+                                .corsRules(CORSRule.builder()
+                                        .allowedOrigins("*")
+                                        .allowedMethods("GET", "HEAD", "PUT", "POST", "DELETE")
+                                        .allowedHeaders("*")
+                                        .exposeHeaders("ETag", "x-amz-request-id")
+                                        .maxAgeSeconds(3600)
+                                        .build())
+                                .build())
+                        .build());
+                corsAppliedFor = h.fingerprint;
+                log.info("RustFS bucket CORS 已配置: bucket={}", h.settings.getBucket());
+            } catch (RuntimeException e) {
+                // RustFS 旧版本或权限不足时不应拖垮上传，仅告警；可改用环境变量放行跨域
+                log.warn("配置 RustFS bucket CORS 失败（浏览器直传可能被跨域拦截）: bucket={} error={}",
+                        h.settings.getBucket(), e.getMessage());
+            }
+        }
+    }
+
+    /** 预签名使用配置里的对外 RustFS 地址：publicBaseUrl 只取协议+主机+端口，留空则取 endpoint。 */
+    private static String presignEndpoint(StorageSettings settings) {
+        String base = settings.getPublicBaseUrl();
+        if (base == null || base.isBlank()) return settings.getEndpoint();
+        String trimmed = base.replaceAll("/+$", "");
+        try {
+            URI uri = URI.create(trimmed);
+            if (uri.getScheme() != null && uri.getAuthority() != null) {
+                return uri.getScheme() + "://" + uri.getAuthority();
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 非标准地址则原样作为端点使用
+        }
+        return trimmed;
     }
 
     private static final class Holder implements AutoCloseable {
@@ -217,7 +282,7 @@ public final class S3ObjectStorage implements ObjectStorage {
                     .serviceConfiguration(s3Configuration)
                     .build();
             this.presigner = S3Presigner.builder()
-                    .endpointOverride(URI.create(s.getEndpoint()))
+                    .endpointOverride(URI.create(presignEndpoint(s)))
                     .region(Region.of(s.getRegion()))
                     .credentialsProvider(credentials)
                     .serviceConfiguration(s3Configuration)
